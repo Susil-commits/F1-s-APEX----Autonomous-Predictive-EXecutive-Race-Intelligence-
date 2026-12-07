@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
@@ -68,9 +69,24 @@ class AgentExecutionHarness:
             )
 
         try:
-            # Execute agent decision logic or default tactical rule engine
+            # Execute agent decision logic with preemptive thread timeout enforcement
             if decision_fn is not None:
-                decision = decision_fn(context_bundle)
+                executor = ThreadPoolExecutor(max_workers=1)
+                future = executor.submit(decision_fn, context_bundle)
+                try:
+                    decision = future.result(timeout=max(0.0, self.max_timeout_ms / 1000.0))
+                except FuturesTimeoutError:
+                    executor.shutdown(wait=False, cancel_futures=True)
+                    exec_time_ms = (time.perf_counter() - start_time) * 1000.0
+                    logger.error(
+                        f"Agent execution preemptively timed out ({exec_time_ms:.1f}ms > {self.max_timeout_ms}ms)"
+                    )
+                    cb.record_failure()
+                    return self._execute_deterministic_fallback(
+                        context_bundle, start_time, reason="TIMEOUT_EXCEEDED"
+                    )
+                else:
+                    executor.shutdown(wait=False)
             else:
                 decision = self._default_tactical_reasoning(context_bundle)
 

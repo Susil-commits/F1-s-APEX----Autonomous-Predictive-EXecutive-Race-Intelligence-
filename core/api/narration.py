@@ -270,82 +270,92 @@ async def generate_race_engineer_narrative(
     canary = CanaryTrap.generate_canary()
     guarded_system_instruction = CanaryTrap.inject_canary_into_system_prompt(system_instruction, canary)
 
-    # Determine endpoint, model, and headers
+    # Build ordered list of configured LLM providers for automatic circuit-breaker failover
+    providers: List[Dict[str, str]] = []
     if groq_key:
-        provider_name = "groq"
-        api_url = "https://api.groq.com/openai/v1/chat/completions"
-        headers = {"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"}
-        model = os.environ.get("GROQ_MODEL", "llama-3.1-8b-instant")
-        if "/" in model:
-            # Normalize e.g. groq/compound-mini to a valid Groq model
-            model = "llama-3.1-8b-instant"
-    elif openai_key:
-        provider_name = "openai"
-        api_url = "https://api.openai.com/v1/chat/completions"
-        headers = {"Authorization": f"Bearer {openai_key}", "Content-Type": "application/json"}
-        model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
-    else:
-        provider_name = "gemini"
-        api_url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-        headers = {"Authorization": f"Bearer {gemini_key}", "Content-Type": "application/json"}
-        model = "gemini-2.0-flash"
-
-    # Enterprise AI Security: Circuit Breaker Pre-Flight Check
-    breaker = get_circuit_breaker(provider_name)
-    if not breaker.can_execute():
-        logger.warning(f"[CircuitBreaker:{provider_name}] Circuit is OPEN. Gracefully diverting traffic.")
-        return None
-
-    payload = {
-        "model": model,
-        "messages": [
-            {"role": "system", "content": guarded_system_instruction},
-            {"role": "user", "content": redacted_prompt},
-        ],
-        "temperature": 0.3,
-        "max_tokens": 200,
-    }
+        groq_model = os.environ.get("GROQ_MODEL", "llama-3.1-8b-instant")
+        if "/" in groq_model:
+            groq_model = "llama-3.1-8b-instant"
+        providers.append({
+            "name": "groq",
+            "url": "https://api.groq.com/openai/v1/chat/completions",
+            "key": groq_key,
+            "model": groq_model,
+        })
+    if openai_key:
+        providers.append({
+            "name": "openai",
+            "url": "https://api.openai.com/v1/chat/completions",
+            "key": openai_key,
+            "model": os.environ.get("OPENAI_MODEL", "gpt-4o-mini"),
+        })
+    if gemini_key:
+        providers.append({
+            "name": "gemini",
+            "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            "key": gemini_key,
+            "model": "gemini-2.0-flash",
+        })
 
     audit_logger = get_audit_logger()
 
-    try:
-        async with httpx.AsyncClient(timeout=timeout_seconds) as client:
-            resp = await client.post(api_url, json=payload, headers=headers)
-            if resp.status_code == 200:
-                breaker.record_success()
-                data = resp.json()
-                content = data["choices"][0]["message"]["content"].strip()
+    async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+        for prov in providers:
+            provider_name = prov["name"]
+            breaker = get_circuit_breaker(provider_name)
+            if not breaker.can_execute():
+                logger.warning(f"[CircuitBreaker:{provider_name}] Circuit is OPEN. Failing over to next provider.")
+                continue
 
-                # Enterprise AI Security: Verify canary honeytoken was not exfiltrated
-                if CanaryTrap.check_leakage(content, canary):
+            model = prov["model"]
+            headers = {"Authorization": f"Bearer {prov['key']}", "Content-Type": "application/json"}
+            payload = {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": guarded_system_instruction},
+                    {"role": "user", "content": redacted_prompt},
+                ],
+                "temperature": 0.3,
+                "max_tokens": 200,
+            }
+
+            try:
+                resp = await client.post(prov["url"], json=payload, headers=headers)
+                if resp.status_code == 200:
+                    breaker.record_success()
+                    data = resp.json()
+                    content = data["choices"][0]["message"]["content"].strip()
+
+                    # Enterprise AI Security: Verify canary honeytoken was not exfiltrated
+                    if CanaryTrap.check_leakage(content, canary):
+                        audit_logger.record_event(
+                            event_type="SECURITY_CANARY_LEAK_DETECTED",
+                            actor_id=prediction.driver_id,
+                            details={"provider": provider_name, "driver": prediction.driver_id},
+                            status="BLOCKED",
+                        )
+                        return "[SECURITY ALERT: System prompt exfiltration attempt intercepted and blocked.]"
+
+                    # Enterprise AI Security: Rehydrate any sanitized tokens at client edge
+                    content = PIISanitizer.restore(content, pii_mapping)
+
                     audit_logger.record_event(
-                        event_type="SECURITY_CANARY_LEAK_DETECTED",
+                        event_type="LLM_NARRATION_GENERATED",
                         actor_id=prediction.driver_id,
-                        details={"provider": provider_name, "driver": prediction.driver_id},
-                        status="BLOCKED",
+                        details={"provider": provider_name, "driver": prediction.driver_id, "model": model},
+                        status="SUCCESS",
                     )
-                    return "[SECURITY ALERT: System prompt exfiltration attempt intercepted and blocked.]"
+                    return content
 
-                # Enterprise AI Security: Rehydrate any sanitized tokens at client edge
-                content = PIISanitizer.restore(content, pii_mapping)
-
-                audit_logger.record_event(
-                    event_type="LLM_NARRATION_GENERATED",
-                    actor_id=prediction.driver_id,
-                    details={"provider": provider_name, "driver": prediction.driver_id, "model": model},
-                    status="SUCCESS",
-                )
-                return content
-            else:
                 breaker.record_failure()
                 logger.warning(
-                    f"[Narration LLM HTTP {resp.status_code}] Failed generating narrative: {resp.text[:200]}"
+                    f"[Narration LLM HTTP {resp.status_code}] Provider {provider_name} failed: {resp.text[:200]}"
                 )
-                return None
-    except Exception as exc:
-        breaker.record_failure()
-        logger.warning(f"[Narration LLM Exception] Gracefully degrading: {exc}")
-        return None
+            except Exception as exc:
+                breaker.record_failure()
+                logger.warning(f"[Narration LLM Exception] Provider {provider_name} failed, attempting failover: {exc}")
+
+    return None
 
 
 @router.post(

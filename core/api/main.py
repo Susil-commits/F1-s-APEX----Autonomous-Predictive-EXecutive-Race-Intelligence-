@@ -4,10 +4,14 @@ Lightweight prediction service without Kafka, Redis, or heavy worker dependencie
 Run with:
     uvicorn core.api.main:app --port 8000 --reload
 """
+import logging
+import os
 from typing import Any, Dict, List
 from fastapi import Depends, FastAPI, HTTPException
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
+
+logger = logging.getLogger(__name__)
 from core.api.metrics import (
     CONTENT_TYPE_LATEST,
     FEATURE_DRIFT_PSI,
@@ -70,6 +74,22 @@ app.include_router(predict_router)
 app.include_router(narration_router)
 
 
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Prevents stack-trace leakage while propagating correlation ID on unexpected 500 errors."""
+    request_id = getattr(request.state, "request_id", "unknown")
+    logger.error("[APEX Unhandled Error] request_id=%s path=%s err=%s", request_id, request.url.path, exc)
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": "Internal Server Error",
+            "detail": "An unexpected internal error occurred.",
+            "request_id": request_id,
+        },
+        headers={"X-Request-ID": request_id},
+    )
+
+
 @app.get("/")
 async def root():
     return {
@@ -86,8 +106,31 @@ async def root():
 
 
 @app.get("/api/health")
-async def health():
-    return {"status": "healthy", "service": "apex-core-v1", "security_active": True}
+async def health(deep: bool = False):
+    """Liveness and optional deep cryptographic readiness check (?deep=true)."""
+    from core.api.predict import MODEL_FILE
+    from core.security.model_integrity import verify_model_integrity
+
+    model_exists = os.path.exists(MODEL_FILE)
+    payload: Dict[str, Any] = {
+        "status": "healthy",
+        "service": "apex-core-v1",
+        "security_active": True,
+        "model_file_exists": model_exists,
+    }
+    if deep:
+        model_valid, model_msg = verify_model_integrity(MODEL_FILE) if model_exists else (False, "Model file missing")
+        chain_valid, chain_err = get_audit_logger().verify_chain()
+        payload.update({
+            "model_integrity_valid": model_valid,
+            "model_integrity_detail": model_msg,
+            "audit_chain_valid": chain_valid,
+            "audit_chain_detail": chain_err or "verified",
+        })
+        if not model_valid or not chain_valid:
+            payload["status"] = "degraded"
+            return JSONResponse(status_code=503, content=payload)
+    return payload
 
 
 # ── ENTERPRISE AI SECURITY ENDPOINTS ─────────────────────────────────────────

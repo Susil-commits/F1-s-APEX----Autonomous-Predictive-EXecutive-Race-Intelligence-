@@ -345,3 +345,108 @@ async def test_narration_endpoint_suppresses_canary_leakage():
             assert res.status_code == 200
             data = res.json()
             assert "SECURITY BREACH BLOCKED" in data["narrative"]
+
+
+# ── TEST 10: FAIL-CLOSED MODEL INTEGRITY, CORRELATION IDS & LLM FAILOVER ────
+
+def test_fail_closed_model_integrity_and_dynamic_key(tmp_path):
+    """Verifies get_core_model refuses tampered/unsigned artifacts and honors dynamic signing keys."""
+    from core.api import predict as predict_mod
+    from core.security.model_integrity import sign_model_file, verify_model_integrity
+
+    fake_model = tmp_path / "tampered_model.joblib"
+    fake_model.write_bytes(b"malicious-pickle-payload")
+
+    # Dynamic env signing key resolution
+    with patch.dict("os.environ", {"APEX_MODEL_SIGNING_KEY": "runtime-secret-key-999"}):
+        sign_model_file(str(fake_model))
+        ok, _ = verify_model_integrity(str(fake_model))
+        assert ok is True
+
+    # Tamper payload bytes (same length or altered bytes) -> must fail size/sha256 check
+    fake_model.write_bytes(b"malicious-pickle-HACKED!")
+    ok_after, reason = verify_model_integrity(str(fake_model))
+    assert ok_after is False
+    assert "mismatch" in reason.lower()
+
+    orig_file = predict_mod.MODEL_FILE
+    orig_cache = predict_mod._CACHED_MODEL
+    try:
+        predict_mod.MODEL_FILE = str(fake_model)
+        predict_mod._CACHED_MODEL = None
+        with patch("core.api.predict.joblib.load") as mock_load:
+            with pytest.raises(RuntimeError, match="Refusing to load unverified model artifact"):
+                predict_mod.get_core_model()
+            mock_load.assert_not_called()
+    finally:
+        predict_mod.MODEL_FILE = orig_file
+        predict_mod._CACHED_MODEL = orig_cache
+
+
+@pytest.mark.asyncio
+async def test_correlation_headers_and_deep_health():
+    """Verifies X-Request-ID propagation, X-Response-Time-Ms header, and ?deep=true health readiness."""
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        res = await client.get("/api/health", headers={"X-Request-ID": "trace-apex-42"})
+        assert res.status_code == 200
+        assert res.headers["X-Request-ID"] == "trace-apex-42"
+        assert float(res.headers["X-Response-Time-Ms"]) >= 0.0
+
+        deep_res = await client.get("/api/health?deep=true")
+        assert deep_res.status_code in (200, 503)
+        body = deep_res.json()
+        assert "model_integrity_valid" in body
+        assert "audit_chain_valid" in body
+
+
+@pytest.mark.asyncio
+async def test_narration_multi_provider_circuit_breaker_failover():
+    """Verifies LLM narration automatically fails over from Groq HTTP error to healthy OpenAI provider."""
+    from core.api.narration import generate_race_engineer_narrative
+    from core.api.predict import PredictResponse
+    from core.security.circuit_breaker import get_circuit_breaker
+
+    pred = PredictResponse(
+        race_id="silverstone",
+        driver_id="NOR",
+        driver_name="Lando Norris",
+        team_name="McLaren",
+        grid_position=2,
+        predicted_position=2,
+        confidence_interval=[1, 6],
+        win_probability_pct=40.0,
+        podium_probability_pct=78.0,
+        model_version="core-v1.0.0",
+        data_snapshot_utc="2026-12-07T00:00:00Z",
+        feature_contributions=[],
+        summary_explanation="NOR predicted P2.",
+    )
+
+    class MockResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = "error"
+
+        def json(self):
+            return self._payload
+
+    calls = []
+
+    async def fake_post(self, url, json=None, headers=None):
+        calls.append(url)
+        if "groq.com" in url:
+            return MockResp(503, {})
+        return MockResp(200, {"choices": [{"message": {"content": "Failover Radio: Box lap 20 for hard tyres."}}]})
+
+    get_circuit_breaker("groq").record_success()
+    get_circuit_breaker("openai").record_success()
+    with patch.dict("os.environ", {"GROQ_API_KEY": "g-key", "OPENAI_API_KEY": "o-key", "GEMINI_API_KEY": ""}):
+        with patch("httpx.AsyncClient.post", new=fake_post):
+            text = await generate_race_engineer_narrative(pred)
+
+    assert len(calls) == 2
+    assert "groq.com" in calls[0]
+    assert "openai.com" in calls[1]
+    assert text is not None and "Box lap 20" in text

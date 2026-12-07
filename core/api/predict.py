@@ -99,11 +99,27 @@ def get_core_model() -> Any:
             return _CACHED_MODEL
 
         if os.path.exists(MODEL_FILE):
+            from core.security.model_integrity import verify_model_integrity
+
+            is_valid, msg = verify_model_integrity(MODEL_FILE)
+            allow_unverified = os.environ.get("APEX_ALLOW_UNVERIFIED_MODEL", "false").lower() == "true"
+            if not is_valid:
+                try:
+                    from core.security.audit import get_audit_logger
+
+                    get_audit_logger().record_event(
+                        event_type="MODEL_INTEGRITY_VIOLATION",
+                        actor_id="system",
+                        details={"model_file": os.path.basename(MODEL_FILE), "reason": msg},
+                        status="BLOCKED" if not allow_unverified else "WARNING",
+                    )
+                except Exception:
+                    pass
+                if not allow_unverified:
+                    raise RuntimeError(f"Refusing to load unverified model artifact: {msg}")
+                logger.warning("[APEX Security Warning] Loading unverified model override: %s", msg)
+
             try:
-                from core.security.model_integrity import verify_model_integrity
-                is_valid, msg = verify_model_integrity(MODEL_FILE)
-                if not is_valid:
-                    logger.warning("[APEX Security Warning] Model integrity check: %s", msg)
                 _CACHED_MODEL = joblib.load(MODEL_FILE)
                 return _CACHED_MODEL
             except Exception as exc:

@@ -15,10 +15,16 @@ from typing import Any, Dict, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_SIGNING_KEY = os.environ.get(
-    "APEX_MODEL_SIGNING_KEY",
-    "apex-f1-enterprise-secret-signing-key-2026-v1"
-)
+FALLBACK_SIGNING_KEY = "apex-f1-enterprise-secret-signing-key-2026-v1"
+DEFAULT_SIGNING_KEY = os.environ.get("APEX_MODEL_SIGNING_KEY", FALLBACK_SIGNING_KEY)
+
+
+def _resolve_signing_key(key: Optional[str] = None) -> bytes:
+    """Resolves the HMAC signing key dynamically from explicit key, environment, or fallback."""
+    if key:
+        return key.encode("utf-8")
+    env_key = os.environ.get("APEX_MODEL_SIGNING_KEY", "").strip()
+    return (env_key or DEFAULT_SIGNING_KEY).encode("utf-8")
 
 
 def compute_file_sha256(file_path: str, chunk_size: int = 65536) -> str:
@@ -40,7 +46,7 @@ def sign_model_file(
     metadata: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Generates an HMAC-SHA256 signature and verification manifest for a model artifact."""
-    signing_key = (key or DEFAULT_SIGNING_KEY).encode("utf-8")
+    signing_key = _resolve_signing_key(key)
     sha256_hash = compute_file_sha256(model_path)
 
     signature = hmac.new(
@@ -93,9 +99,16 @@ def verify_model_integrity(
 
     expected_sha256 = manifest.get("sha256")
     expected_sig = manifest.get("hmac_sha256_signature")
+    expected_size = manifest.get("file_size_bytes")
 
     if not expected_sha256 or not expected_sig:
         return False, "Malformed signature manifest: missing sha256 or signature"
+
+    if expected_size is not None and int(expected_size) != os.path.getsize(model_path):
+        return False, (
+            f"Model file size mismatch! Expected {expected_size} bytes, "
+            f"actual {os.path.getsize(model_path)} bytes."
+        )
 
     # Step 1: Verify raw file hash
     actual_sha256 = compute_file_sha256(model_path)
@@ -106,7 +119,7 @@ def verify_model_integrity(
         )
 
     # Step 2: Verify HMAC signature
-    signing_key = (key or DEFAULT_SIGNING_KEY).encode("utf-8")
+    signing_key = _resolve_signing_key(key)
     computed_sig = hmac.new(
         signing_key,
         actual_sha256.encode("utf-8"),

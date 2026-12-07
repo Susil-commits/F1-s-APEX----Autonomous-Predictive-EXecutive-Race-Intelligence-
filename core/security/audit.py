@@ -58,27 +58,41 @@ class AuditLogger:
         self._lock = threading.Lock()
         self._max_buffer_size = max_buffer_size
         self._persistence_file = persistence_file
+        self._synced_offset = 0
         if self._persistence_file:
             self._load_from_disk()
 
     def _load_from_disk(self) -> None:
-        """Loads persisted audit chain events from append-only JSONL storage."""
+        """Incrementally syncs newly appended audit events from JSONL storage in O(delta) bytes."""
         if not self._persistence_file or not os.path.exists(self._persistence_file):
             return
         try:
-            loaded: List[AuditEvent] = []
+            file_size = os.path.getsize(self._persistence_file)
+            if file_size == self._synced_offset:
+                return
+            if file_size < self._synced_offset:
+                # Log truncated or rotated on disk: reset cursor and reload
+                self._events.clear()
+                self._last_hash = GENESIS_HASH
+                self._synced_offset = 0
+
+            appended: List[AuditEvent] = []
             with open(self._persistence_file, "r", encoding="utf-8") as f:
+                f.seek(self._synced_offset)
                 for line in f:
                     raw = line.strip()
                     if not raw:
                         continue
-                    data = json.loads(raw)
-                    loaded.append(AuditEvent(**data))
-            if loaded:
-                self._events = loaded[-self._max_buffer_size :]
+                    appended.append(AuditEvent(**json.loads(raw)))
+                self._synced_offset = f.tell()
+
+            if appended:
+                self._events.extend(appended)
+                if len(self._events) > self._max_buffer_size:
+                    self._events = self._events[-self._max_buffer_size :]
                 self._last_hash = self._events[-1].event_hash
         except Exception as exc:
-            logger.warning("[AuditLog] Failed loading persisted audit chain (%s); starting fresh.", exc)
+            logger.warning("[AuditLog] Failed loading persisted audit chain (%s); keeping memory buffer.", exc)
 
     def _append_to_disk(self, event: AuditEvent) -> None:
         """Persists a single audit event as an append-only JSON line."""
@@ -90,6 +104,7 @@ class AuditLogger:
                 os.makedirs(parent_dir, exist_ok=True)
             with open(self._persistence_file, "a", encoding="utf-8") as f:
                 f.write(json.dumps(asdict(event), sort_keys=True, default=str) + "\n")
+                self._synced_offset = f.tell()
         except Exception as exc:
             logger.error("[AuditLog] Failed persisting audit event: %s", exc)
 
@@ -138,24 +153,42 @@ class AuditLogger:
             return [asdict(e) for e in self._events[-limit:]]
 
     def verify_chain(self) -> Tuple[bool, Optional[str]]:
-        """Verifies cryptographic integrity of the entire audit chain.
-        
-        Returns:
-            Tuple of (is_valid: bool, error_message: Optional[str])
-        """
+        """Verifies cryptographic integrity of the audit chain (streaming from disk when persisted)."""
         with self._lock:
-            if self._persistence_file:
-                self._load_from_disk()
             expected_prev_hash = GENESIS_HASH
+            if self._persistence_file and os.path.exists(self._persistence_file):
+                try:
+                    with open(self._persistence_file, "r", encoding="utf-8") as f:
+                        idx = 0
+                        for line in f:
+                            raw = line.strip()
+                            if not raw:
+                                continue
+                            event = AuditEvent(**json.loads(raw))
+                            if event.prev_hash != expected_prev_hash:
+                                return (
+                                    False,
+                                    f"Hash chain broken at event {idx}: prev_hash '{event.prev_hash}' does not match expected '{expected_prev_hash}'",
+                                )
+                            calculated = event.calculate_hash()
+                            if calculated != event.event_hash:
+                                return (
+                                    False,
+                                    f"Tampered event at index {idx}: stored hash '{event.event_hash}' != calculated '{calculated}'",
+                                )
+                            expected_prev_hash = event.event_hash
+                            idx += 1
+                    return True, None
+                except Exception as exc:
+                    return False, f"Failed verifying persisted audit chain: {exc}"
+
             for i, event in enumerate(self._events):
-                # 1. Verify prev_hash matches prior event
                 if event.prev_hash != expected_prev_hash:
                     return (
                         False,
                         f"Hash chain broken at event {i}: prev_hash '{event.prev_hash}' does not match expected '{expected_prev_hash}'",
                     )
 
-                # 2. Recalculate hash and verify it matches event_hash
                 calculated = event.calculate_hash()
                 if calculated != event.event_hash:
                     return (
