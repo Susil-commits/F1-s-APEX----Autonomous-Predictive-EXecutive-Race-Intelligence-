@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { PredictionCard, PredictionData } from '../PredictionCard';
 import { RaceConditionsPanel } from '../components/RaceConditionsPanel';
 import { PitWallWarRoom } from '../components/PitWallWarRoom';
+import { GuidePage } from '../../../components/GuidePage';
 
 const SAMPLE_PREDICTION: PredictionData = {
   race_id: 'silverstone',
@@ -204,5 +205,47 @@ describe('PredictionCard & RaceConditionsPanel', () => {
     await waitFor(() => {
       expect(screen.getByText('CQR P1–P3')).toBeInTheDocument();
     });
+  });
+
+  it('renders GuidePage with honest reality layers, 2026 benchmark tabs, and deep readiness probe', async () => {
+    const enterSpy = vi.fn();
+    const backSpy = vi.fn();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          status: 'healthy',
+          model_integrity_valid: true,
+          audit_chain_valid: true,
+        }),
+        {
+          status: 200,
+          headers: {
+            'X-Request-ID': 'guide-trace-01',
+            'X-Response-Time-Ms': '4.20',
+          },
+        }
+      )
+    );
+
+    render(<GuidePage onEnterPredictor={enterSpy} onBackOverview={backSpy} />);
+
+    expect(screen.getByText(/WHAT APEX/i)).toBeInTheDocument();
+    expect(screen.getByText(/REAL SUPERVISED ML/i)).toBeInTheDocument();
+    expect(screen.getByText(/Why Sector 1\/2\/3 Deltas Were Dropped/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Honest 2026 Benchmarks/i }));
+    expect(screen.getByText(/Street Circuits \(Monaco, Baku, Singapore\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/83\.8% val coverage/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Known Limitations/i }));
+    expect(screen.getByText(/Street Circuit Variance/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Live Readiness Probe/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Run Deep Health Check/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/guide-trace-01/)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/model_integrity_valid/)).toBeInTheDocument();
   });
 });

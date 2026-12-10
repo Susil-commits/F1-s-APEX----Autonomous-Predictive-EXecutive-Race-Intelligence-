@@ -1,15 +1,21 @@
 import React, { useState } from 'react';
 import { Header } from './components/Header';
 import { LandingPage } from './components/LandingPage';
+import { GuidePage } from './components/GuidePage';
 import { CoreMode } from './modes/core/CoreMode';
 import { ThemeProvider } from './context/ThemeContext';
 import { Parallax3DBackground } from './components/Parallax3DBackground';
 
 export const AppContent: React.FC = () => {
-  const [currentView, setCurrentView] = useState<'landing' | 'predictor'>('landing');
+  const [currentView, setCurrentView] = useState<'landing' | 'predictor' | 'guide'>('landing');
 
   if (currentView === 'landing') {
-    return <LandingPage onEnterApp={() => setCurrentView('predictor')} />;
+    return (
+      <LandingPage
+        onEnterApp={() => setCurrentView('predictor')}
+        onOpenGuide={() => setCurrentView('guide')}
+      />
+    );
   }
 
   return (
@@ -28,14 +34,21 @@ export const AppContent: React.FC = () => {
       {/* Header with Navigation & Theme Toggle */}
       <div className="relative z-20">
         <Header
-          currentView="predictor"
+          currentView={currentView}
           onNavigate={(view) => setCurrentView(view)}
         />
       </div>
 
-      {/* Main Race Strategy Workspace */}
+      {/* Main Race Strategy Workspace or System Guide */}
       <main className="flex-1 p-4 max-w-7xl w-full mx-auto flex flex-col items-center relative z-10">
-        <CoreMode />
+        {currentView === 'guide' ? (
+          <GuidePage
+            onEnterPredictor={() => setCurrentView('predictor')}
+            onBackOverview={() => setCurrentView('landing')}
+          />
+        ) : (
+          <CoreMode />
+        )}
       </main>
     </div>
   );

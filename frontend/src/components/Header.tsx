@@ -3,8 +3,8 @@ import { Clock, Sun, Moon, Radio, ChevronRight, LayoutDashboard, Compass } from 
 import { useTheme } from '../context/ThemeContext';
 
 interface HeaderProps {
-  currentView?: 'landing' | 'predictor';
-  onNavigate?: (view: 'landing' | 'predictor') => void;
+  currentView?: 'landing' | 'predictor' | 'guide';
+  onNavigate?: (view: 'landing' | 'predictor' | 'guide') => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({ currentView = 'predictor', onNavigate }) => {
@@ -74,6 +74,16 @@ export const Header: React.FC<HeaderProps> = ({ currentView = 'predictor', onNav
               }`}
             >
               Race Predictor
+            </button>
+            <button
+              onClick={() => onNavigate?.('guide')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold tracking-wide transition-all ${
+                currentView === 'guide'
+                  ? 'bg-slate-200/70 dark:bg-white/10 text-slate-900 dark:text-white'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              System Guide
             </button>
           </nav>
         </div>

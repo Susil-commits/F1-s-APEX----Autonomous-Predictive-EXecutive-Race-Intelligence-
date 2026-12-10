@@ -7,9 +7,10 @@ const F1Aerodynamics3D = lazy(() => import('../F1Aerodynamics3D'));
 
 interface HeroProps {
   onEnterApp: () => void;
+  onOpenGuide?: () => void;
 }
 
-export const Hero: React.FC<HeroProps> = ({ onEnterApp }) => {
+export const Hero: React.FC<HeroProps> = ({ onEnterApp, onOpenGuide }) => {
   const { theme } = useTheme();
 
   return (
@@ -63,6 +64,17 @@ export const Hero: React.FC<HeroProps> = ({ onEnterApp }) => {
                 <span>Grand Prix Calendar</span>
                 <ArrowRight className="w-4 h-4" />
               </a>
+
+              {onOpenGuide && (
+                <button
+                  type="button"
+                  onClick={onOpenGuide}
+                  className="btn-f1-secondary px-6 py-4 text-sm font-semibold flex items-center gap-2 backdrop-blur-md cursor-pointer"
+                >
+                  <span>System Guide &amp; Honesty</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              )}
             </div>
 
             {/* Key Racing Indicators */}
