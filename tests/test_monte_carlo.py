@@ -131,3 +131,22 @@ def test_monte_carlo_two_stop_wet_crossover_and_thread_safe_determinism():
     assert two_stop["second_pit_lap"] > two_stop["target_pit_lap"]
     assert one_stop["stops_count"] == 1
     assert one_stop["second_pit_lap"] is None
+
+
+def test_monte_carlo_normalizes_circuit_alias_and_applies_track_temp():
+    """Verifies Monte Carlo resolves circuit aliases/season suffixes and passes track_temp_c into stint deg."""
+    from core.simulation.monte_carlo import MonteCarloRaceSimulator
+
+    sim = MonteCarloRaceSimulator(random_seed=42)
+    res = sim.simulate_strategy_comparison(
+        circuit_id="sao_paulo_2026",
+        current_lap=15,
+        current_pos=5,
+        current_compound="C3",
+        current_tyre_age=10,
+        n_simulations=1000,
+        track_temp_c=45.0,
+    )
+    assert res["circuit"] == "interlagos"
+    assert res["total_laps"] == 71
+    assert res["track_temp_c"] == 45.0

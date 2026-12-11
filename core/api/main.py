@@ -8,6 +8,7 @@ import logging
 import os
 from typing import Any, Dict, List
 from fastapi import Depends, FastAPI, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
@@ -224,10 +225,16 @@ async def check_weekend_drift(request: Request, records: List[Dict[str, Any]], z
 @limiter.limit("60/minute")
 async def handle_mcp_json_rpc(request: Request):
     """Universal Model Context Protocol (MCP) JSON-RPC 2.0 dispatch endpoint."""
-    body = await request.json()
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse(
+            status_code=400,
+            content={"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error: invalid JSON payload."}},
+        )
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="MCP JSON-RPC payload must be a JSON object.")
-    return _mcp_server.handle_json_rpc(body)
+    return await run_in_threadpool(_mcp_server.handle_json_rpc, body)
 
 
 @app.get("/api/mcp/capabilities")

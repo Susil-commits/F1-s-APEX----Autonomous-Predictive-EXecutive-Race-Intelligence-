@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Trophy, ChevronDown, ChevronUp, Activity, Gauge, Flag, Zap, Compass, CheckCircle2, ArrowRight } from 'lucide-react';
 import { FeatureContributionItem } from './FeatureImportanceBar';
-import { DRIVERS_LIST, F1_CDN_FALLBACK } from './data/constants';
+import { DRIVERS_LIST } from './data/constants';
+import { DriverAvatar } from '../../components/DriverAvatar';
 
 export interface StrategyLeverItem {
   lever: string;
@@ -92,30 +93,13 @@ export const PredictionCard: React.FC<PredictionCardProps> = ({ data }) => {
                 className="absolute inset-0 opacity-25 dark:opacity-30 blur-md pointer-events-none"
                 style={{ backgroundColor: meta.color }}
               />
-              <img
-                src={`/f1/drivers/${data.driver_id}.webp`}
-                alt={data.driver_name}
-                className="w-full h-full object-contain drop-shadow-md z-10 hover:scale-105 transition-transform duration-300"
-                onError={(e) => {
-                  const target = e.currentTarget;
-                  const cdn = F1_CDN_FALLBACK[data.driver_id];
-                  if (cdn && target.src !== cdn) {
-                    target.src = cdn;
-                    return;
-                  }
-                  target.style.display = 'none';
-                  if (target.nextElementSibling) {
-                    (target.nextElementSibling as HTMLElement).style.display = 'flex';
-                  }
-                }}
+              <DriverAvatar
+                code={data.driver_id}
+                name={data.driver_name}
+                number={meta.number}
+                imgClassName="w-full h-full object-contain drop-shadow-md z-10 hover:scale-105 transition-transform duration-300"
+                fallbackClassName="w-full h-full flex-col items-center justify-center z-10 font-bold"
               />
-              <div
-                style={{ display: 'none' }}
-                className="w-full h-full flex-col items-center justify-center z-10 font-bold"
-              >
-                <span className="text-2xl font-black">{meta.number}</span>
-                <span className="text-[10px] text-slate-500 uppercase font-mono">{data.driver_id}</span>
-              </div>
             </div>
 
             {/* Driver Name & Team Identity */}

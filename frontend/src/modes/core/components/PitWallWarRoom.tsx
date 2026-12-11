@@ -150,6 +150,7 @@ export const PitWallWarRoom: React.FC<PitWallWarRoomProps> = ({
           current_tyre_age: tyreAge,
           simulations_count: 10000,
           rain_probability: rainForecast / 100.0,
+          track_temp_c: trackTemp,
         }),
       });
       if (res.ok) {
@@ -161,7 +162,7 @@ export const PitWallWarRoom: React.FC<PitWallWarRoomProps> = ({
     } finally {
       setSimLoading(false);
     }
-  }, [apiBase, selectedRace, currentLap, currentPosition, currentCompound, tyreAge, rainForecast]);
+  }, [apiBase, selectedRace, currentLap, currentPosition, currentCompound, tyreAge, rainForecast, trackTemp]);
 
   // Fetch Full 20-Car Grid Predictions
   const fetchFullGrid = useCallback(async () => {

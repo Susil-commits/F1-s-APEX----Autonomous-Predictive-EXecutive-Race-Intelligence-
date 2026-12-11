@@ -416,9 +416,26 @@ class ApexMCPServer:
 
     def handle_json_rpc(self, request_data: Dict[str, Any]) -> Dict[str, Any]:
         """Handles standard JSON-RPC 2.0 MCP requests."""
+        if not isinstance(request_data, dict):
+            return {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32600, "message": "Invalid Request: expected JSON object."},
+            }
+
         req_id = request_data.get("id")
         method = request_data.get("method")
-        params = request_data.get("params", {})
+        raw_params = request_data.get("params")
+        if raw_params is None:
+            params: Dict[str, Any] = {}
+        elif isinstance(raw_params, dict):
+            params = raw_params
+        else:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": "Invalid params: expected JSON object."},
+            }
 
         try:
             if method == "initialize":

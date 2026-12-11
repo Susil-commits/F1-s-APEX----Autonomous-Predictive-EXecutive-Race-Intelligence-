@@ -133,6 +133,31 @@ export const Header: React.FC<HeaderProps> = ({ currentView = 'predictor', onNav
           )}
         </div>
       </div>
+
+      {/* Mobile View Switcher (keeps Overview / Predictor / Guide accessible below md breakpoint) */}
+      {onNavigate && (
+        <nav className="md:hidden flex items-center justify-center gap-1 px-3 pb-2 border-t border-slate-200/70 dark:border-white/5 pt-1.5">
+          {(
+            [
+              { id: 'landing', label: 'Overview' },
+              { id: 'predictor', label: 'Race Predictor' },
+              { id: 'guide', label: 'System Guide' },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              onClick={() => onNavigate(item.id)}
+              className={`px-3 py-1 rounded-lg text-[11px] font-semibold transition-all ${
+                currentView === item.id
+                  ? 'bg-slate-200/70 dark:bg-white/10 text-slate-900 dark:text-white'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+      )}
     </header>
   );
 };

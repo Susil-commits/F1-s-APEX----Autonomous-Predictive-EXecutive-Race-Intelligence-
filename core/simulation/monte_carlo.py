@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 from pydantic import BaseModel
 
-from core.features.feature_builder import CIRCUIT_PROFILES
+from core.features.feature_builder import CIRCUIT_PROFILES, normalize_circuit_id
 from core.features.tyre_model import TyreDegradationModel
 
 logger = logging.getLogger(__name__)
@@ -68,6 +68,7 @@ class MonteCarloRaceSimulator:
         current_tyre_age: int = 10,
         n_simulations: int = 10000,
         rain_probability: float = 0.0,
+        track_temp_c: float = 30.0,
     ) -> Dict[str, Any]:
         """Runs parallel Monte Carlo rollouts across competing pit window strategies.
 
@@ -77,11 +78,23 @@ class MonteCarloRaceSimulator:
         """
         start_time = time.perf_counter()
         rng = np.random.default_rng(self.random_seed)
-        circuit = circuit_id.lower().strip()
+        circuit = normalize_circuit_id(circuit_id)
         total_laps = CIRCUIT_TOTAL_LAPS.get(circuit, 55)
         sc_base_prob = CIRCUIT_SC_HAZARD_RATES.get(circuit, 0.40)
         laps_remaining = max(1, total_laps - current_lap)
         rain_prob = float(np.clip(rain_probability, 0.0, 1.0))
+        eff_track_temp = float(np.clip(track_temp_c, 5.0, 70.0))
+
+        def _stint_deg(compound: str, n_laps: int, start_age: int = 0) -> float:
+            temp = 18.0 if compound == "INT" else eff_track_temp
+            return sum(
+                self.tyre_model.calculate_lap_degradation(
+                    compound,
+                    min(start_age + lap_i, 18) if compound == "INT" else start_age + lap_i,
+                    track_temp_c=temp,
+                )["pace_delta_seconds"]
+                for lap_i in range(1, n_laps + 1)
+            )
 
         # Safety Car probability per lap (slightly higher in wet conditions)
         sc_prob_per_lap = min(0.25, (sc_base_prob / float(total_laps)) * (1.0 + 0.35 * rain_prob))
@@ -171,36 +184,16 @@ class MonteCarloRaceSimulator:
                 stint1_laps = laps_to_pit
                 stint2_laps = max(1, stop2_offset - laps_to_pit)
                 stint3_laps = max(1, laps_remaining - stop2_offset)
-                stint1_deg = sum(
-                    self.tyre_model.calculate_lap_degradation(strat.start_compound, current_tyre_age + lap_i)["pace_delta_seconds"]
-                    for lap_i in range(1, stint1_laps + 1)
-                )
-                stint2_deg = sum(
-                    self.tyre_model.calculate_lap_degradation(strat.second_compound, lap_i)["pace_delta_seconds"]
-                    for lap_i in range(1, stint2_laps + 1)
-                )
-                stint3_deg = sum(
-                    self.tyre_model.calculate_lap_degradation(strat.third_compound or "C4", lap_i)["pace_delta_seconds"]
-                    for lap_i in range(1, stint3_laps + 1)
-                )
+                stint1_deg = _stint_deg(strat.start_compound, stint1_laps, current_tyre_age)
+                stint2_deg = _stint_deg(strat.second_compound, stint2_laps)
+                stint3_deg = _stint_deg(strat.third_compound or "C4", stint3_laps)
                 total_deg = stint1_deg + stint2_deg + stint3_deg
                 post_pit_laps = stint2_laps + stint3_laps
             else:
                 stint1_laps = laps_to_pit
                 stint2_laps = max(1, laps_remaining - laps_to_pit)
-                stint1_deg = sum(
-                    self.tyre_model.calculate_lap_degradation(strat.start_compound, current_tyre_age + lap_i)["pace_delta_seconds"]
-                    for lap_i in range(1, stint1_laps + 1)
-                )
-                eff_temp = 18.0 if strat.second_compound == "INT" else 30.0
-                stint2_deg = sum(
-                    self.tyre_model.calculate_lap_degradation(
-                        strat.second_compound,
-                        min(lap_i, 18) if strat.second_compound == "INT" else lap_i,
-                        track_temp_c=eff_temp,
-                    )["pace_delta_seconds"]
-                    for lap_i in range(1, stint2_laps + 1)
-                )
+                stint1_deg = _stint_deg(strat.start_compound, stint1_laps, current_tyre_age)
+                stint2_deg = _stint_deg(strat.second_compound, stint2_laps)
                 total_deg = stint1_deg + stint2_deg
                 post_pit_laps = stint2_laps
 
@@ -269,10 +262,11 @@ class MonteCarloRaceSimulator:
         total_runtime = (time.perf_counter() - start_time) * 1000.0
 
         return {
-            "circuit": circuit_id,
+            "circuit": circuit,
             "total_laps": total_laps,
             "current_lap": current_lap,
             "current_position": current_pos,
+            "track_temp_c": eff_track_temp,
             "simulations_count": n_simulations,
             "total_runtime_ms": round(total_runtime, 1),
             "optimal_strategy": best_strategy["strategy_name"],

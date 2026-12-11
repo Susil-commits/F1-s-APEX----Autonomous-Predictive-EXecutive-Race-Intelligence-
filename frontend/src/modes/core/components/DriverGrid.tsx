@@ -1,6 +1,7 @@
 import React from 'react';
 import { Check } from 'lucide-react';
-import { DriverItem, F1_CDN_FALLBACK } from '../data/constants';
+import { DriverItem } from '../data/constants';
+import { DriverAvatar } from '../../../components/DriverAvatar';
 
 export interface DriverGridProps {
   drivers: DriverItem[];
@@ -86,29 +87,11 @@ export const DriverGrid: React.FC<DriverGridProps> = ({
 
               {/* Driver Face Photo (Illuminated & Centered) */}
               <div className="relative h-24 w-full flex items-center justify-center my-1 z-10 overflow-hidden">
-                <img
-                  src={driver.photo || `/f1/drivers/${driver.code}.webp`}
-                  alt={`${driver.firstName} ${driver.lastName}`}
-                  className="h-full w-auto object-contain transition-transform duration-300 group-hover:scale-105 drop-shadow-md"
-                  onError={(e) => {
-                    const target = e.currentTarget;
-                    const cdn = F1_CDN_FALLBACK[driver.code];
-                    if (cdn && target.src !== cdn) {
-                      target.src = cdn;
-                      return;
-                    }
-                    target.style.display = 'none';
-                    if (target.nextElementSibling) {
-                      (target.nextElementSibling as HTMLElement).style.display = 'flex';
-                    }
-                  }}
+                <DriverAvatar
+                  code={driver.code}
+                  name={`${driver.firstName} ${driver.lastName}`}
+                  src={driver.photo}
                 />
-                <div
-                  style={{ display: 'none' }}
-                  className="w-14 h-14 rounded-full bg-slate-200 dark:bg-slate-800 items-center justify-center font-bold text-sm text-slate-700 dark:text-white"
-                >
-                  {driver.code}
-                </div>
               </div>
 
               {/* Driver Name & Constructor */}

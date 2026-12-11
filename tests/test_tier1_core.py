@@ -885,3 +885,22 @@ async def test_normalize_circuit_hybrid_grid_and_live_weather():
             assert isinstance(first["quantile_interval"], list)
             assert len(first["quantile_interval"]) == 2
             assert first["quantile_interval"][0] <= first["quantile_interval"][1]
+
+
+def test_drift_monitor_excludes_holdout_season_from_baseline(tmp_path):
+    """Verifies WeekendDriftMonitor._load_or_compute_baseline excludes max holdout season to avoid leakage."""
+    import pandas as pd
+    from core.monitoring.drift import WeekendDriftMonitor
+
+    csv_file = tmp_path / "prerace.csv"
+    df = pd.DataFrame({
+        "season": [2024] * 10 + [2025] * 10 + [2026] * 10,
+        "grid_position": [5.0] * 20 + [19.0] * 10,
+        "quali_delta_s": [0.5] * 20 + [3.5] * 10,
+        "rain_prob": [0.1] * 20 + [0.9] * 10,
+    })
+    df.to_csv(csv_file, index=False)
+
+    monitor = WeekendDriftMonitor(csv_path=str(csv_file), psi_bins_path=str(tmp_path / "missing_psi.json"))
+    assert monitor.baseline["grid_position"]["mean"] == 5.0
+    assert monitor.baseline["quali_delta_s"]["mean"] == 0.5

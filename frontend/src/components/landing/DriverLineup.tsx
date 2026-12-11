@@ -1,6 +1,7 @@
 import React from 'react';
 import { ChevronRight } from 'lucide-react';
-import { DRIVERS_LIST, F1_CDN_FALLBACK } from '../../modes/core/data/constants';
+import { DRIVERS_LIST } from '../../modes/core/data/constants';
+import { DriverAvatar } from '../DriverAvatar';
 
 interface DriverLineupProps {
   onEnterApp: () => void;
@@ -48,29 +49,13 @@ export const DriverLineup: React.FC<DriverLineupProps> = ({ onEnterApp }) => {
 
             {/* Driver Face Photo: High Resolution, Centered, Illuminated */}
             <div className="relative h-28 w-full flex items-center justify-center my-1 z-10 overflow-hidden">
-              <img
+              <DriverAvatar
+                code={driver.code}
+                name={`${driver.firstName} ${driver.lastName}`}
                 src={driver.photo}
-                alt={`${driver.firstName} ${driver.lastName}`}
-                className="h-full w-auto object-contain transition-transform duration-300 group-hover:scale-110 drop-shadow-md"
-                onError={(e) => {
-                  const target = e.currentTarget;
-                  const cdn = F1_CDN_FALLBACK[driver.code];
-                  if (cdn && target.src !== cdn) {
-                    target.src = cdn;
-                    return;
-                  }
-                  target.style.display = 'none';
-                  if (target.nextElementSibling) {
-                    (target.nextElementSibling as HTMLElement).style.display = 'flex';
-                  }
-                }}
+                imgClassName="h-full w-auto object-contain transition-transform duration-300 group-hover:scale-110 drop-shadow-md"
+                fallbackClassName="w-16 h-16 rounded-full bg-slate-200 dark:bg-slate-800 items-center justify-center font-bold text-lg text-slate-700 dark:text-white"
               />
-              <div
-                style={{ display: 'none' }}
-                className="w-16 h-16 rounded-full bg-slate-200 dark:bg-slate-800 items-center justify-center font-bold text-lg text-slate-700 dark:text-white"
-              >
-                {driver.code}
-              </div>
             </div>
 
             {/* Bottom: Names & Constructor */}

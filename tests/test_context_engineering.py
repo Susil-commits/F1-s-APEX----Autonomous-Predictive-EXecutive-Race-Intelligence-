@@ -110,3 +110,14 @@ def test_context_evaluator_gating():
     assert report.is_ready_for_inference is True
     assert len(report.diagnostic_notes) >= 1
 
+
+def test_context_assembler_normalizes_circuit_alias_and_season():
+    assembler = HierarchicalContextAssembler()
+    bundle = assembler.assemble(
+        driver_id="NOR",
+        circuit_id="sao_paulo_2026",
+        current_lap=18,
+    )
+    assert bundle.circuit_id == "interlagos"
+    assert bundle.levels["l0_structural"]["downforce_index"] == 0.70
+

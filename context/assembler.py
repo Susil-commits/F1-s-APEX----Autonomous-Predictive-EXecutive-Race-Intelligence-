@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from core.data.roster_service import get_roster_service
-from core.features.feature_builder import CIRCUIT_PROFILES
+from core.features.feature_builder import CIRCUIT_PROFILES, normalize_circuit_id
 from core.features.tyre_model import TyreDegradationModel
 
 
@@ -72,13 +72,14 @@ class HierarchicalContextAssembler:
         budget = token_budget or self.default_token_budget
 
         # 1. Tier L0: Structural / Circuit & Regulatory Baseline
+        canonical_circuit = normalize_circuit_id(circuit_id)
         circuit_meta = CIRCUIT_PROFILES.get(
-            circuit_id.lower(),
+            canonical_circuit,
             {"downforce": 0.70, "power": 0.70, "street": 0.0},
         )
         sc_rate = 0.75 if circuit_meta.get("street", 0.0) > 0.5 else 0.40
         l0_data = {
-            "circuit_id": circuit_id.lower(),
+            "circuit_id": canonical_circuit,
             "downforce_index": circuit_meta["downforce"],
             "power_sensitivity": circuit_meta["power"],
             "is_street_circuit": bool(circuit_meta["street"] > 0.5),
@@ -162,7 +163,7 @@ class HierarchicalContextAssembler:
 
         return RaceContextBundle(
             driver_id=driver_id.upper(),
-            circuit_id=circuit_id.lower(),
+            circuit_id=canonical_circuit,
             timestamp_utc=time.time(),
             levels={
                 ContextLevel.L0_STRUCTURAL.value: l0_data,

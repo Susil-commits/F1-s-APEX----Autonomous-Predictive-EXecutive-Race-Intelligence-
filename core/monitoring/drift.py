@@ -270,6 +270,8 @@ class WeekendDriftMonitor:
         if os.path.exists(self.csv_path):
             try:
                 df = pd.read_csv(self.csv_path)
+                if "season" in df.columns and df["season"].nunique() > 1:
+                    df = df[df["season"] < int(df["season"].max())]
                 stats = {}
                 for feat in TARGET_FEATURES:
                     if feat in df.columns:

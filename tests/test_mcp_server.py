@@ -162,3 +162,25 @@ async def test_mcp_endpoint_rejects_non_object_payload():
         resp = await ac.post("/api/mcp", json=["not", "an", "object"])
         assert resp.status_code == 400
 
+        bad_json = await ac.post(
+            "/api/mcp",
+            content="{not-valid-json",
+            headers={"Content-Type": "application/json"},
+        )
+        assert bad_json.status_code == 400
+        assert bad_json.json()["error"]["code"] == -32700
+
+        bad_params = await ac.post(
+            "/api/mcp",
+            json={"jsonrpc": "2.0", "id": "p-bad", "method": "tools/list", "params": ["bad"]},
+        )
+        assert bad_params.status_code == 200
+        assert bad_params.json()["error"]["code"] == -32602
+
+        null_params = await ac.post(
+            "/api/mcp",
+            json={"jsonrpc": "2.0", "id": "p-null", "method": "tools/list", "params": None},
+        )
+        assert null_params.status_code == 200
+        assert "tools" in null_params.json()["result"]
+

@@ -558,6 +558,7 @@ class PitSimulationRequest(BaseModel):
     current_tyre_age: int = Field(default=10, ge=1)
     simulations_count: Optional[int] = Field(default=10000, ge=500, le=50000)
     rain_probability: float = Field(default=0.0, ge=0.0, le=1.0)
+    track_temp_c: Optional[float] = Field(default=30.0, ge=0.0, le=75.0)
 
 
 class UndercutRequest(BaseModel):
@@ -706,6 +707,7 @@ async def simulate_pit_stop(request: Request, req: PitSimulationRequest):
         current_tyre_age=req.current_tyre_age,
         n_simulations=req.simulations_count or 10000,
         rain_probability=req.rain_probability,
+        track_temp_c=req.track_temp_c if req.track_temp_c is not None else 30.0,
     )
     return result
 
